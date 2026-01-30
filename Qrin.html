@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>흉부 X-ray AI 진단 AI Qrin V2</title>
+    <style>
+        body {
+            font-family: 'Pretendard', 'Suit', sans-serif;
+            background-color: #f4f7f6;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .container {
+            background-color: white;
+            width: 90%;
+            max-width: 500px;
+            padding: 40px;
+            border-radius: 25px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+        h1 { margin-bottom: 10px; color: #333; }
+        .subtitle { color: #777; font-size: 14px; margin-bottom: 30px; }
+        
+        .upload-area {
+            border: 2px dashed #4CAF50;
+            border-radius: 15px;
+            padding: 30px;
+            cursor: pointer;
+            transition: background 0.3s;
+            background-color: #f9fff9;
+            position: relative;
+        }
+        .upload-area:hover { background-color: #e8f5e9; }
+        .upload-area p { color: #4CAF50; font-weight: bold; margin: 0; }
+        
+        #image-upload { display: none; }
+
+        #image-preview {
+            max-width: 100%;
+            border-radius: 15px;
+            margin-top: 20px;
+            display: none;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+
+        #result-area { display: none; margin-top: 30px; text-align: left;}
+        
+        .best-prediction {
+            background-color: #f1f8ff;
+            border-left: 5px solid #007bff;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 20px;
+        }
+        .best-prediction h3 { margin: 0 0 5px 0; color: #007bff; }
+        .best-prediction p { margin: 0; color: #555; font-size: 14px; }
+
+        .bar-container { margin-bottom: 8px; }
+        .bar-label { font-size: 13px; color: #555; display: flex; justify-content: space-between;}
+        .bar-outer {
+            background-color: #eee;
+            border-radius: 10px;
+            height: 10px;
+            width: 100%;
+            overflow: hidden;
+            margin-top: 2px;
+        }
+        .bar-inner {
+            height: 100%;
+            border-radius: 10px;
+            background-color: #ccc;
+            width: 0%;
+            transition: width 1s ease;
+        }
+        
+        #loading { display: none; font-size: 14px; color: #666; margin-top: 20px;}
+
+        .btn-retry {
+            margin-top: 20px;
+            padding: 10px 20px;
+            background-color: #333;
+            color: white;
+            border: none;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .disclaimer {
+            font-size: 11px;
+            color: #999;
+            margin-top: 40px;
+            line-height: 1.4;
+            background: #eee;
+            padding: 10px;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>🩺 흉부 X-ray 분석 AI Qrin</h1>
+        <p class="subtitle">Teachable Machine 기반 의료 보조 AI Qrin</p>
+        
+        <div class="upload-area" id="upload-area" onclick="document.getElementById('image-upload').click()">
+            <p>📷 터치혹은 드래그 앤 드롭하여 X-ray 사진 업로드</p>
+            <input type="file" id="image-upload" accept="image/*" onchange="previewImage(event)">
+        </div>
+
+        <div id="loading">AI가 사진을 분석 중입니다...</div>
+
+        <img id="image-preview" src="" alt="Image Preview" />
+
+        <div id="result-area">
+            <div id="best-prediction-box" class="best-prediction"></div>
+            <div id="label-container"></div>
+            <div style="text-align: center;">
+                <button class="btn-retry" onclick="window.location.reload()">🔄 다른 사진 분석하기</button>
+            </div>
+        </div>
+
+        <div class="disclaimer">
+            <strong>⚠️ 주의사항</strong><br>
+            이 서비스는 인공지능 학습용으로 제작되었으며, 의학적 진단을 대체할 수 없습니다. 정확한 진단과 소견은 반드시 전문의와 상담하십시오.
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    
+    <script type="text/javascript">
+        const URL = "https://teachablemachine.withgoogle.com/models/OD_A7dFLd/";
+        
+        let model, labelContainer, maxPredictions;
+
+        const diseaseInfo = {
+            "정상": "특이 소견이 발견되지 않았습니다. 건강한 폐 상태로 보입니다.",
+            "폐렴": "폐포에 염증성 액체나 고름이 찬 상태가 의심됩니다. 발열, 기침이 동반된다면 내과 진료가 필요합니다.",
+            "심비대": "심장의 크기가 정상보다 커진 상태가 의심됩니다. 고혈압이나 심장 질환의 가능성이 있습니다.",
+            "골절": "갈비뼈나 쇄골 등에 미세한 골절이나 손상이 의심됩니다. 외과적 확인이 필요합니다.",
+            "결핵": "결핵균에 의한 폐 감염이 의심됩니다. 전염성이 있으므로 정밀 검사가 필수적입니다.",
+            "수기흉": "흉강에 공기나 물이 찬 상태(기흉/수흉)가 의심됩니다. 호흡곤란이 있다면 즉시 응급 진료를 받으세요."
+        };
+
+        init();
+
+        async function init() {
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+            model = await tmImage.load(modelURL, metadataURL);
+            maxPredictions = model.getTotalClasses();
+        }
+
+        const uploadArea = document.getElementById("upload-area");
+
+        uploadArea.addEventListener("dragover", (e) => {
+            e.preventDefault();
+        });
+
+        uploadArea.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const file = e.dataTransfer.files[0];
+            if (!file) return;
+            handleImageFile(file);
+        });
+
+        function handleImageFile(file) {
+            const reader = new FileReader();
+
+            document.getElementById("loading").style.display = "block";
+            document.querySelector(".upload-area").style.display = "none";
+
+            reader.onload = function(){
+                const output = document.getElementById('image-preview');
+                output.src = reader.result;
+                output.style.display = "block";
+                
+                output.onload = function() {
+                    predict();
+                }
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function previewImage(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            handleImageFile(file);
+        }
+
+        async function predict() {
+            var image = document.getElementById("image-preview");
+            const prediction = await model.predict(image, false);
+            
+            prediction.sort((a, b) => parseFloat(b.probability) - parseFloat(a.probability));
+
+            const validPredictions = prediction.filter(p => p.probability >= 0.3);
+
+            document.getElementById("loading").style.display = "none";
+            document.getElementById("result-area").style.display = "block";
+
+            const infoBox = document.getElementById("best-prediction-box");
+
+            if (validPredictions.length === 0) {
+                infoBox.innerHTML = `
+                    <h3>판독 불가</h3>
+                    <p>유의미한 확률(30% 이상)의 결과가 없습니다.</p>
+                `;
+            } else {
+                const titleText = validPredictions
+                    .map(p => `${p.className} (${(p.probability * 100).toFixed(1)}%)`)
+                    .join(" 혹은 ");
+
+                const descriptionText = validPredictions
+                    .map(p => diseaseInfo[p.className] || "상세 정보가 없습니다.")
+                    .join("<br><br>");
+
+                infoBox.innerHTML = `
+                    <h3>결과: ${titleText}</h3>
+                    <p>${descriptionText}</p>
+                `;
+            }
+
+            const labelContainer = document.getElementById("label-container");
+            labelContainer.innerHTML = ""; 
+            
+            validPredictions.forEach(p => {
+                const probability = (p.probability * 100).toFixed(1);
+                const className = p.className;
+                
+                let barColor = "#ccc";
+                if (p.probability > 0.8) barColor = "#ff4d4d";
+                else if (p.probability > 0.5) barColor = "#ff9800";
+                
+                labelContainer.innerHTML += `
+                    <div class="bar-container">
+                        <div class="bar-label">
+                            <span>${className}</span>
+                            <span>${probability}%</span>
+                        </div>
+                        <div class="bar-outer">
+                            <div class="bar-inner" style="width: ${probability}%; background-color: ${barColor}"></div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+    </script>
+</body>
+</html>
